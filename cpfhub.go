@@ -30,7 +30,7 @@ const (
 	BaseURL = "https://api.cpfhub.io"
 	// DefaultTimeout applies to Lookup, Quota and bulk calls.
 	DefaultTimeout = 30 * time.Second
-	// DefaultRealtimeTimeout applies to LookupRealtime. Receita Federal answers in about 1 s, but it can take longer.
+	// DefaultRealtimeTimeout applies to LookupRealtime. It can take tens of seconds.
 	DefaultRealtimeTimeout = 60 * time.Second
 	// MaxBulkCPFs is the maximum number of CPFs per BulkSubmit call.
 	MaxBulkCPFs = 10000
@@ -89,10 +89,13 @@ type Response struct {
 	Name      string `json:"name"`
 	NameUpper string `json:"nameUpper"`
 	Gender    string `json:"gender"` // "M", "F" or "" when not available
-	BirthDate string `json:"birthDate"`
-	Day       int    `json:"day"`
-	Month     int    `json:"month"`
-	Year      int    `json:"year"`
+	// BirthDate, Day, Month and Year are "" and 0 when the birth date is not available.
+	// BirthDateWarning is then "birth_date_unavailable".
+	BirthDate        string `json:"birthDate"`
+	Day              int    `json:"day"`
+	Month            int    `json:"month"`
+	Year             int    `json:"year"`
+	BirthDateWarning string `json:"birthDateWarning,omitempty"`
 }
 
 // Person is an alias of Response.
@@ -267,7 +270,7 @@ func NormalizeBirthDate(s string) (string, error) {
 }
 
 // Lookup runs the Consulta Simples (GET /cpf/{cpf}): name, gender and birth date.
-// About 150 ms typical (not an SLA). 1 credit when found; ErrNotFound (404) is free.
+// 1 credit when found; ErrNotFound (404) is free.
 func (c *Client) Lookup(ctx context.Context, cpf string) (*Response, error) {
 	d, err := NormalizeCPF(cpf)
 	if err != nil {
@@ -281,7 +284,7 @@ func (c *Client) Lookup(ctx context.Context, cpf string) (*Response, error) {
 }
 
 // LookupRealtime runs the Consulta em Tempo Real at Receita Federal (POST /cpf/realtime).
-// About 1 s typical (not an SLA); default timeout 60s. 1.5 credits, only on HTTP 200.
+// Default timeout 60s. 1.5 credits, only on HTTP 200.
 // It is never retried automatically: the POST is not idempotent. After ErrTimeout, the call may
 // have completed and been billed, so check Quota before trying again.
 func (c *Client) LookupRealtime(ctx context.Context, cpf, birthDate string) (*RealtimeResult, error) {
@@ -392,7 +395,7 @@ func (c *Client) do(ctx context.Context, method, path string, body interface{}, 
 	}
 	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(base, "/")+path, rdr)
 	if err != nil {
-		return err
+		return withoutURL(err)
 	}
 	req.Header.Set("x-api-key", c.APIKey)
 	req.Header.Set("Accept", "application/json")
@@ -404,20 +407,26 @@ func (c *Client) do(ctx context.Context, method, path string, body interface{}, 
 	if hc == nil {
 		hc = http.DefaultClient
 	}
-	resp, err := hc.Do(req)
-	if err != nil {
+	// Never follow redirects: net/http would resend x-api-key to the other host.
+	noRedirect := *hc
+	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	requestError := func(err error) error {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			if realtime {
 				return fmt.Errorf("%w: real-time lookup did not finish in %s; it may have completed and been billed, do not retry blindly (check Quota first)", ErrTimeout, timeout)
 			}
 			return fmt.Errorf("%w after %s", ErrTimeout, timeout)
 		}
-		return err
+		return withoutURL(err)
+	}
+	resp, err := noRedirect.Do(req)
+	if err != nil {
+		return requestError(err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return err
+		return requestError(err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return newAPIError(resp, raw)
@@ -427,6 +436,15 @@ func (c *Client) do(ctx context.Context, method, path string, body interface{}, 
 		return json.Unmarshal(env.Data, out)
 	}
 	return json.Unmarshal(raw, out)
+}
+
+// withoutURL keeps the cause and drops the request URL, which contains the CPF.
+func withoutURL(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return fmt.Errorf("cpfhub: request failed: %w", ue.Err)
+	}
+	return err
 }
 
 func newAPIError(resp *http.Response, raw []byte) *APIError {

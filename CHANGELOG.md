@@ -7,6 +7,8 @@
 - New: `BulkSubmit`, `BulkStatus`, `BulkWait` (`POST /cpf/bulk`, `GET /cpf/bulk/{jobId}`) and `Quota` (`GET /quota`).
 - New: `*APIError` with `StatusCode`, `Message` and `RetryAfter`; works with `errors.Is` for `ErrBadRequest`, `ErrUnauthorized`, `ErrForbidden`, `ErrNotFound`, `ErrUnprocessable`, `ErrRateLimited`, `ErrInternalError`. New `ErrTimeout`.
 - New: options `WithTimeout`, `WithRealtimeTimeout`, `WithHTTPClient`, `WithBaseURL`; helpers `NormalizeCPF`, `IsValidCPF`, `NormalizeBirthDate`.
+- Security: redirects are not followed, so `x-api-key` never reaches another host. Network errors no longer include the URL, which contains the CPF.
+- New: `BirthDateWarning` when the birth date is not available.
 - `New(apiKey)` and `Lookup(ctx, cpf)` keep their signatures.
 
 ## v1.0.0

@@ -263,3 +263,45 @@ func TestHelpers(t *testing.T) {
 		t.Fatal(d)
 	}
 }
+
+func TestRedirectIsNotFollowed(t *testing.T) {
+	other, otherCalls := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {})
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.BaseURL, http.StatusTemporaryRedirect)
+	})
+	_, err := c.Lookup(context.Background(), "12345678909")
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusTemporaryRedirect {
+		t.Fatalf("want APIError 307, got %v", err)
+	}
+	if atomic.LoadInt32(otherCalls) != 0 {
+		t.Fatal("the redirect was followed")
+	}
+}
+
+func TestNetworkErrorHidesCPF(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	srv.Close()
+	for _, base := range []string{srv.URL, "http://bad host"} {
+		_, err := New("test-key", WithBaseURL(base)).Lookup(context.Background(), "12345678909")
+		if err == nil || strings.Contains(err.Error(), "12345678909") {
+			t.Fatalf("unexpected error %v", err)
+		}
+	}
+}
+
+func TestLookupWithoutBirthDate(t *testing.T) {
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]interface{}{"success": true, "data": map[string]interface{}{
+			"cpf": "12345678909", "name": "Fulano de Tal", "gender": nil, "birthDate": nil,
+			"day": nil, "month": nil, "year": nil, "birthDateWarning": "birth_date_unavailable",
+		}})
+	})
+	p, err := c.Lookup(context.Background(), "12345678909")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.BirthDate != "" || p.Year != 0 || p.BirthDateWarning != "birth_date_unavailable" {
+		t.Fatalf("unexpected %+v", p)
+	}
+}
