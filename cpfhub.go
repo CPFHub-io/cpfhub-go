@@ -349,11 +349,11 @@ func (c *Client) BulkStatus(ctx context.Context, jobID string) (*BulkStatus, err
 	return &out, nil
 }
 
-// BulkWait polls BulkStatus every interval (default 2s) until the job is done or failed,
+// BulkWait polls BulkStatus every interval (default 5s) until the job is done or failed,
 // or until ctx is cancelled.
 func (c *Client) BulkWait(ctx context.Context, jobID string, interval time.Duration) (*BulkStatus, error) {
 	if interval <= 0 {
-		interval = 2 * time.Second
+		interval = 5 * time.Second
 	}
 	for {
 		s, err := c.BulkStatus(ctx, jobID)

@@ -27,7 +27,7 @@ func verify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 1.5 credits, only on success; about 1 s typical; 60 s client timeout.
+	// 1.5 credits, only on success; 60 s client timeout.
 	res, err := client.LookupRealtime(r.Context(), in.CPF, in.BirthDate)
 	switch {
 	case errors.Is(err, cpfhub.ErrUnprocessable):
